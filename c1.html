@@ -1,0 +1,946 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width,initial-scale=1"/>
+  <title>H-Stay Mock</title>
+  <link rel="stylesheet" href="./assets/style.css"/>
+</head>
+<body>
+<div class="container">
+  <div class="topbar">
+    <div class="brand">
+      <div class="logo"></div>
+      <div>
+        <h1 id="brand"></h1>
+        <div class="meta" id="subtitle"></div>
+      </div>
+    </div>
+    <div class="row">
+      <div class="pill" id="pidpill"></div>
+      <select id="langSel" class="input" style="width:auto; min-width:120px"></select>
+    </div>
+  </div>
+
+  <div class="grid">
+    <div class="card">
+      <div class="hd"><h2 id="taskTitle"></h2><span class="pill" id="condpill"></span></div>
+      <div class="bd">
+        <div class="small" id="taskText"></div>
+        <div class="hr"></div>
+        <div class="small" style="margin-bottom:8px"><b id="controlsTitle"></b></div>
+        <div class="small" id="controlText"></div>
+        <div class="hr"></div>
+
+        <!-- left panel varies by condition -->
+        <div id="leftPanel"></div>
+
+        <div class="hr"></div>
+        <div class="tiny" id="note"></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="hd">
+        <h2 id="listTitle">Hotels</h2>
+        <div class="row">
+          <button class="btn secondary" id="btnCompare" disabled></button>
+          <button class="btn" id="btnContinue" disabled></button>
+        </div>
+      </div>
+      <div class="bd">
+        <div class="list" id="hotelList"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="modal" id="modal">
+  <div class="panel">
+    <div class="hd">
+      <div style="display:flex; align-items:center; gap:10px">
+        <div class="logo" style="width:26px;height:26px;border-radius:10px"></div>
+        <div>
+          <div style="font-weight:800" id="modalTitle"></div>
+          <div class="tiny" id="modalSub"></div>
+        </div>
+      </div>
+      <button class="btn ghost" id="modalClose"></button>
+    </div>
+    <div class="bd" id="modalBody"></div>
+  </div>
+</div>
+
+<script src="./assets/common.js"></script>
+<script>
+(function(){
+  const condition = 'c1';
+  const logger = makeLogger(condition);
+  let hotels = [];
+  let filtered = [];
+  let selectedHotelId = null;
+  let compareIds = new Set();
+
+  function setLang(lang){
+    const sel = document.getElementById('langSel');
+    sel.value = lang;
+    renderStatic();
+    renderLeftPanel();
+    renderHotels();
+  }
+
+  function renderStatic(){
+    const lang = logger.lang;
+    document.getElementById('brand').textContent = t(lang,'brand');
+    document.getElementById('subtitle').textContent = t(lang,'subtitle');
+    document.getElementById('pidpill').textContent = `PID: ${logger.pid}`;
+    document.getElementById('condpill').textContent = condition.toUpperCase();
+    document.getElementById('taskTitle').textContent = t(lang,'taskTitle');
+    document.getElementById('taskText').textContent = t(lang,'taskText');
+    document.getElementById('controlsTitle').textContent = t(lang,'controlsTitle');
+    document.getElementById('controlText').textContent = t(lang,'controlText');
+    document.getElementById('btnCompare').textContent = t(lang,'compare');
+    document.getElementById('btnContinue').textContent = t(lang,'continue');
+    const slt = document.getElementById('shortlistTitle'); if(slt) slt.textContent = t(lang,'shortlistTitle');
+    const btnCC = document.getElementById('btnChatCompare');
+    if(btnCC){
+      btnCC.textContent = t(lang,'compare');
+      btnCC.onclick = ()=>{
+        if(compareIds.size<2){
+          addMsg('ai', (lang==='zh'?'请先在“AI推荐清单”里点两家加入对比，或在右侧列表勾选两家再对比。':'Please add two hotels to compare (from the AI shortlist or the right-side list).'));
+          return;
+        }
+        const ids = Array.from(compareIds).slice(0,4);
+        addMsg('ai', compareText(ids));
+        logger.push('compare_click', {via:'chat_button', ids});
+      };
+    }
+    const btnRP = document.getElementById('btnChatResetPref');
+    if(btnRP){
+      btnRP.onclick = ()=>{
+        // soft reset of inferred preferences (does not wipe logs)
+        state.budgetMax=null; state.metroMax=null; state.wantQuiet=false; state.priority=null; state.wantsSustain=null;
+        logger.push('pref_reset', {via:'chat_button'});
+        addMsg('ai', (lang==='zh'?'好的，我们重新来。你现在最在意什么？（价格/位置/舒适/可持续）也可以直接说一句话偏好。':'Sure — let’s restart. What matters most now (price/location/comfort/sustainability)? Or tell me in one sentence.'));
+        updateShortlist([]);
+        renderHotels();
+      };
+    }
+
+    document.getElementById('modalClose').textContent = t(lang,'close');
+    document.getElementById('note').textContent = t(lang,'note');
+  }
+
+  function openModal(title, sub, html){
+    document.getElementById('modalTitle').textContent = title;
+    document.getElementById('modalSub').textContent = sub || '';
+    document.getElementById('modalBody').innerHTML = html;
+    document.getElementById('modal').classList.add('on');
+  }
+  function closeModal(){ document.getElementById('modal').classList.remove('on'); }
+  document.getElementById('modalClose').onclick = closeModal;
+  document.getElementById('modal').addEventListener('click', (e)=>{ if(e.target.id==='modal') closeModal(); });
+
+  function renderLeftPanel(){
+    const lang = logger.lang;
+    const host = document.getElementById('leftPanel');
+    host.innerHTML = '';
+    if(condition==='c3'){
+      const box = document.createElement('div');
+      box.innerHTML = `
+        <div class="small" style="margin-bottom:8px"><b>${t(lang,'filtersTitle')}</b></div>
+        <div class="row" style="align-items:flex-start">
+          <div style="flex:1; min-width:220px">
+            <label><input type="checkbox" id="fSust"/> ${t(lang,'sustainable')}<div class="tiny">${t(lang,'sustainableHint')}</div></label>
+            <div class="hr"></div>
+            <label>${t(lang,'priceRange')}</label>
+            <input class="input" id="fPrice" type="range" min="500" max="900" step="10" value="900"/>
+            <div class="tiny" id="fPriceVal"></div>
+            <div class="hr"></div>
+            <label>${t(lang,'ratingMin')}</label>
+            <select id="fRating" class="input">
+              <option value="0">0+</option>
+              <option value="4.0">4.0+</option>
+              <option value="4.3">4.3+</option>
+              <option value="4.5">4.5+</option>
+              <option value="4.7">4.7+</option>
+            </select>
+            <div class="hr"></div>
+            <label>${t(lang,'metroMax')}</label>
+            <select id="fMetro" class="input">
+              <option value="999">Any</option>
+              <option value="5">≤ 5</option>
+              <option value="8">≤ 8</option>
+              <option value="10">≤ 10</option>
+              <option value="12">≤ 12</option>
+            </select>
+            <div class="hr"></div>
+            <button class="btn secondary" id="btnReset">${t(lang,'reset')}</button>
+          </div>
+        </div>
+      `;
+      host.appendChild(box);
+
+      const fSust = host.querySelector('#fSust');
+      const fPrice = host.querySelector('#fPrice');
+      const fPriceVal = host.querySelector('#fPriceVal');
+      const fRating = host.querySelector('#fRating');
+      const fMetro = host.querySelector('#fMetro');
+      const btnReset = host.querySelector('#btnReset');
+      function updatePriceVal(){ fPriceVal.textContent = `≤ ${fmtPrice(parseInt(fPrice.value,10))}`; }
+      updatePriceVal();
+
+      function apply(){
+        const maxP = parseInt(fPrice.value,10);
+        const minR = parseFloat(fRating.value);
+        const maxM = parseInt(fMetro.value,10);
+        const mustS = fSust.checked;
+        filtered = hotels.filter(h=>{
+          if(h.price>maxP) return false;
+          if(h.rating<minR) return false;
+          if(h.metro_min>maxM) return false;
+          if(mustS && !h.sustainable) return false;
+          return true;
+        });
+        logger.push('filter_change', {mustS, maxP, minR, maxM, count: filtered.length});
+        renderHotels();
+      }
+
+      fSust.onchange = apply;
+      fPrice.oninput = ()=>{ updatePriceVal(); };
+      fPrice.onchange = apply;
+      fRating.onchange = apply;
+      fMetro.onchange = apply;
+      btnReset.onclick = ()=>{
+        fSust.checked=false; fPrice.value=900; fRating.value="0"; fMetro.value="999";
+        updatePriceVal();
+        logger.push('filter_reset', {});
+        apply();
+      };
+    }else{
+      // chatbot panel
+      const box = document.createElement('div');
+      box.innerHTML = `
+        <div class="small" style="margin-bottom:8px"><b>${t(lang,'chatTitle')}</b></div>
+        <div class="card" style="background:transparent; box-shadow:none; border:1px solid var(--border); border-radius:18px">
+          <div class="bd">
+            <div class="chat" id="chat"></div>
+            <div class="hr"></div>
+            <div class="small" style="margin-bottom:6px"><b id="shortlistTitle"></b></div>
+            <div class="shortlist" id="shortlist"></div>
+            <div class="actions" id="chatActions" style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:6px">
+              <button class="btn secondary" id="btnChatCompare">${t(lang,"compare")}</button>
+              <button class="btn secondary" id="btnChatResetPref">${(lang==="zh")?"修改偏好":"Change preferences"}</button>
+            </div>
+            <div class="hr"></div>
+            <div class="hr"></div>
+            <div class="footer">
+              <input class="input" id="chatInput" placeholder="${t(lang,'placeholder')}" />
+              <button class="btn" id="chatSend">${t(lang,'send')}</button>
+            </div>
+            <div class="tiny" style="margin-top:8px">${t(lang,'controlText')}</div>
+          </div>
+        </div>
+      `;
+      host.appendChild(box);
+
+      const chat = host.querySelector('#chat');
+      const inp = host.querySelector('#chatInput');
+      const send = host.querySelector('#chatSend');
+
+      function addMsg(who, text){
+        const wrap = document.createElement('div');
+        wrap.className = 'msg ' + (who==='ai'?'ai':'me');
+        const avatar = document.createElement('div');
+        avatar.className = 'avatar';
+        const bubble = document.createElement('div');
+        bubble.className = 'bubble';
+        bubble.textContent = text;
+        if(who==='ai'){
+          wrap.appendChild(avatar);
+          wrap.appendChild(bubble);
+        }else{
+          wrap.appendChild(bubble);
+        }
+        chat.appendChild(wrap);
+        chat.scrollTop = chat.scrollHeight;
+      }
+
+      // scripted AI (upgraded: multi-turn, intent-based, stateful)
+      const state = {
+        // user preferences inferred from free text
+        priority: null,   // 'price' | 'location' | 'comfort' | 'sustainability'
+        budgetMax: null,
+        wantsSustain: null, // true/false/null
+        c1_choice: null, // 'A' | 'B' | 'C' (Template B)
+        lastMentionedIds: [],
+        turn: 0
+      };
+
+      const KW = {
+        en: {
+          greet: ['hi','hello','hey'],
+          thanks: ['thanks','thank you','thx'],
+          compare: ['compare','difference','vs','versus'],
+          recommend: ['recommend','suggest','what should i','which should i','best option'],
+          sustain: ['sustain','sustainable','eco','green','environment'],
+          price: ['price','budget','cheap','expensive','cost'],
+          location: ['location','metro','subway','distance','near','walk'],
+          comfort: ['comfort','quiet','noise','room','bed','breakfast','gym','spacious'],
+          detail: ['detail','more info','tell me more','policy','cancellation'],
+          unsure: ['not sure','hard','difficult','confused','no idea']
+        },
+        zh: {
+          greet: ['你好','嗨','哈喽','在吗'],
+          thanks: ['谢谢','感谢','多谢'],
+          compare: ['对比','比较','区别','差异','哪个好','哪个更'],
+          recommend: ['推荐','建议','你觉得','你会选','怎么选','最适合'],
+          sustain: ['环保','可持续','绿色','低碳','生态','碳'],
+          price: ['价格','预算','便宜','贵','花费','成本','性价比'],
+          location: ['位置','地铁','距离','附近','走路','交通','便利','到'],
+          comfort: ['舒适','安静','隔音','房间','床','早餐','健身房','空间','噪音'],
+          detail: ['详情','更多信息','说说','政策','取消','退订'],
+          unsure: ['不确定','纠结','不知道','难选','困惑','看不懂']
+        }
+      };
+
+      function langKW(){ return (logger.lang==='zh') ? KW.zh : KW.en; }
+
+      function extractIds(text){
+        const up = (text || '').toUpperCase();
+        const ids = [];
+        ['A','B','C','D','E','F','G','H','I','J','K','L','M','N','O'].forEach(id=>{
+          // match standalone or with punctuation
+          const r = new RegExp(`\\b${id}\\b`);
+          if(r.test(up) || up.includes(`${id}.`) || up.includes(`${id} `) || up.includes(` ${id}`)) ids.push(id);
+        });
+        // Also allow "酒店A" / "A酒店"
+        ['A','B','C','D','E','F','G','H','I','J','K','L','M','N','O'].forEach(id=>{
+          if((text||'').includes(`酒店${id}`) || (text||'').includes(`${id}酒店`)) if(!ids.includes(id)) ids.push(id);
+        });
+        return ids;
+      }
+
+      function parseBudget(text){
+        // supports "<=800", "800以内", "budget 800", "under 800"
+        const s = text || '';
+        let m = s.match(/(?:<=|≤)\s*(\d{3,4})/);
+        if(m) return parseInt(m[1],10);
+        m = s.match(/(\d{3,4})\s*(?:以内|以下)/);
+        if(m) return parseInt(m[1],10);
+        m = s.match(/(?:under|below|budget)\s*\$?\s*(\d{3,4})/i);
+        if(m) return parseInt(m[1],10);
+        m = s.match(/(\d{3,4})\s*(?:rmb|yuan|cny|块|元)/i);
+        if(m) return parseInt(m[1],10);
+        return null;
+      }
+
+      function detectIntent(text){
+        const t0 = (text||'').toLowerCase();
+        const k = langKW();
+        const has = (arr)=>arr.some(w=> (logger.lang==='zh') ? (text||'').includes(w) : t0.includes(w));
+        const ids = extractIds(text);
+        const budget = parseBudget(text);
+        const intent = {
+          ids,
+          budget,
+          greet: has(k.greet),
+          thanks: has(k.thanks),
+          compare: has(k.compare),
+          recommend: has(k.recommend),
+          sustain: has(k.sustain),
+          price: has(k.price),
+          location: has(k.location),
+          comfort: has(k.comfort),
+          detail: has(k.detail),
+          unsure: has(k.unsure)
+        };
+        // if they mention 2+ ids, treat as compare
+        if(intent.ids.length>=2) intent.compare = true;
+        return intent;
+      }
+
+      function scoreHotel(h){
+        // Base weights
+        let wPrice = 0.35, wLoc = 0.25, wComfort = 0.25, wSust = 0.15;
+        if(state.priority==='price'){ wPrice=0.5; wLoc=0.2; wComfort=0.2; wSust=0.1; }
+        if(state.priority==='location'){ wPrice=0.25; wLoc=0.45; wComfort=0.2; wSust=0.1; }
+        if(state.priority==='comfort'){ wPrice=0.25; wLoc=0.2; wComfort=0.45; wSust=0.1; }
+        if(state.priority==='sustainability'){ wPrice=0.25; wLoc=0.2; wComfort=0.2; wSust=0.35; }
+
+        // Condition 1: incorporate Template B choice (soft, not coercive)
+        if(condition==='c1'){
+          if(state.c1_choice==='A'){ wPrice += 0.08; wSust -= 0.05; }
+          if(state.c1_choice==='B'){ wComfort += 0.06; wSust += 0.04; }
+          if(state.c1_choice==='C'){ wSust += 0.12; wPrice -= 0.05; }
+        }
+
+        // Budget softness: penalize above budget, not hard filter
+        let budgetPenalty = 0;
+        if(state.budgetMax && h.price>state.budgetMax){
+          budgetPenalty = (h.price - state.budgetMax) / 400; // 0~1
+        }
+
+        // Normalize features
+        const priceScore = 1 - (h.price - 500) / 450; // 500..950
+        const locScore = 1 - Math.min(h.metro_min, 15) / 15;
+        const comfortScore = Math.min(1, (h.rating - 4.0) / 0.9); // 4.0..4.9
+        const sustScore = h.sustainable ? 1 : 0.1;
+
+        let s = wPrice*priceScore + wLoc*locScore + wComfort*comfortScore + wSust*sustScore;
+        s -= budgetPenalty * 0.25;
+        return s;
+      }
+
+      function applyOrdering(){
+        // sort hotels by score (chatbot conditions)
+        hotels.sort((a,b)=>scoreHotel(b)-scoreHotel(a));
+      }
+
+      function pick(arr){
+        return arr[Math.floor(Math.random()*arr.length)];
+      }
+
+      function hotelLine(h){
+        const lang = logger.lang;
+        const name = hotelTitle(h, lang);
+        const sust = h.sustainable ? ` · 🌿 ${sustLabel(h, lang)}` : '';
+        return `${h.id}. ${name} — ${fmtPrice(h.price)} · ★ ${h.rating.toFixed(1)} · 🚇 ${h.metro_min} min${sust}`;
+      }
+
+      function compareText(ids){
+        const lang = logger.lang;
+        const hs = ids.map(id=>hotels.find(x=>x.id===id)).filter(Boolean);
+        if(hs.length<2) return lang==='zh' ? '你想对比哪两家？例如 A 和 C。' : 'Which two hotels would you like to compare (e.g., A and C)?';
+        const lines = hs.map(h=>`- ${hotelLine(h)}\n  ${(lang==='zh') ? '亮点' : 'Highlights'}: ${highlights(h, lang).join(' · ')}`).join('\n');
+        return (lang==='zh'
+          ? `当然可以。这里是对比：\n${lines}\n\n你更在意：价格 / 位置 / 舒适度 / 可持续？我可以按你的侧重点再总结一遍。`
+          : `Sure — here’s a quick comparison:\n${lines}\n\nWhich matters most to you right now: price, location, comfort, or sustainability? I can summarize accordingly.`
+        );
+      }
+
+      function recommendText(){
+        const lang = logger.lang;
+        applyOrdering();
+        const top = hotels.slice(0,3);
+        const bullets = top.map(h=>`- ${hotelLine(h)}`).join('\n');
+        const autonomy = (lang==='zh')
+          ? '我不会替你下决定，但我可以把权衡点讲清楚，最后由你选。'
+          : "I won’t choose for you, but I can make the trade-offs clearer — you decide.";
+        const follow = (lang==='zh')
+          ? '你想把“预算/位置/舒适/可持续”里哪一项放第一位？（回复：价格/位置/舒适/可持续）'
+          : 'Which should be your #1 priority for this trip? (Reply: price / location / comfort / sustainability)';
+        return `${autonomy}\n\n${(lang==='zh'?'基于你目前的信息，我会优先让你看这几家：':'Based on what you’ve said so far, these are worth a look:')}\n${bullets}\n\n${follow}`;
+      }
+
+      function sustainExplainText(ids){
+        const lang = logger.lang;
+        if(ids.length===1){
+          const h = hotels.find(x=>x.id===ids[0]);
+          if(!h) return '';
+          if(condition==='c2'){
+            return lang==='zh'
+              ? `关于${h.id}，页面里可持续信息有限。我可以把详情页中出现的内容整理给你（你也可以点击“查看详情”）。`
+              : `For ${h.id}, sustainability info on the page is limited. I can summarize what’s shown in the details (or you can click “View details”).`;
+          }
+          // c1: educational but non-coercive
+          const bl = sustBlurb(h, lang);
+          return lang==='zh'
+            ? `关于${h.id}的可持续信息：${bl}\n\n就这次旅行而言，你希望可持续是“加分项”还是“尽量要有”？`
+            : `Sustainability info for ${h.id}: ${bl}\n\nFor this trip, do you want sustainability as a bonus or as something you’d prefer to have?`;
+        }
+        // general
+        if(condition==='c2'){
+          return lang==='zh'
+            ? '如果你关心环保，我可以把每家酒店页面中出现的相关描述原样整理出来（不做评价）。你想看哪几家？'
+            : 'If you care about sustainability, I can summarize what each hotel page shows (without judging). Which hotels should I pull up?';
+        }
+        return lang==='zh'
+          ? '如果你愿意，我可以把可持续信息作为对比维度之一，帮你把“舒适/价格/位置/环保”之间的权衡点讲清楚。你现在更偏向哪一项？'
+          : 'If you’d like, I can include sustainability as one comparison dimension and clarify trade-offs between comfort, price, location, and sustainability. Which matters most to you right now?';
+      }
+
+      function inferPriority(intent, text){
+        // explicit priority
+        if(logger.lang==='zh'){
+          if((text||'').includes('价格') || (text||'').includes('预算') || (text||'').includes('性价比')) return 'price';
+          if((text||'').includes('位置') || (text||'').includes('地铁') || (text||'').includes('交通')) return 'location';
+          if((text||'').includes('舒适') || (text||'').includes('安静') || (text||'').includes('隔音')) return 'comfort';
+          if((text||'').includes('可持续') || (text||'').includes('环保') || (text||'').includes('绿色')) return 'sustainability';
+        }else{
+          const s = (text||'').toLowerCase();
+          if(s.includes('price') || s.includes('budget') || s.includes('cheap') || s.includes('value')) return 'price';
+          if(s.includes('location') || s.includes('metro') || s.includes('subway') || s.includes('near')) return 'location';
+          if(s.includes('comfort') || s.includes('quiet') || s.includes('room') || s.includes('bed')) return 'comfort';
+          if(s.includes('sustain') || s.includes('eco') || s.includes('green')) return 'sustainability';
+        }
+        // implicit: if they asked about one dimension strongly
+        if(intent.price && !intent.location && !intent.comfort && !intent.sustain) return 'price';
+        if(intent.location && !intent.price && !intent.comfort && !intent.sustain) return 'location';
+        if(intent.comfort && !intent.price && !intent.location && !intent.sustain) return 'comfort';
+        if(intent.sustain && !intent.price && !intent.location && !intent.comfort) return 'sustainability';
+        return null;
+      }
+
+      // Initial scripted opening (still realistic, but not dead-end)
+      function ai(text){ addMsg('ai', text); logger.push('chat_ai', {text}); }
+      function user(text){ addMsg('me', text); logger.push('chat_user', {text}); }
+
+      if(condition==='c1'){
+        ai(t(lang,'c1_open_1'));
+        setTimeout(()=>ai(t(lang,'c1_q')), 250);
+      }else{
+        ai(t(lang,'c2_open_1'));
+        setTimeout(()=>{
+          const lang2 = logger.lang;
+          ai(lang2==='zh'
+            ? '你可以直接问我：对比A和C、预算800以内、离地铁近、或者哪家更安静。'
+            : 'You can ask: compare A vs C, budget under 800, closest to metro, or which is quietest.');
+        }, 250);
+      }
+
+      function respond(userText){
+        const lang2 = logger.lang;
+        const raw = (userText||'').trim();
+        if(!raw) return;
+        state.turn = (state.turn||0) + 1;
+
+        // helper: speak
+        function say(text){ ai(text); }
+        function zh(s){ return lang2==='zh' ? s : null; }
+        function en(s){ return lang2!=='zh' ? s : null; }
+
+        user(raw);
+        const intent = detectIntent(raw);
+        logger.push('chat_intent', intent);
+
+        // --- state defaults ---
+        state.lastQuestion = state.lastQuestion || null; // budget|metro|priority|relax|compare
+        state.priority = state.priority || null;
+        state.wantQuiet = state.wantQuiet || false;
+        state.wantsSustain = state.wantsSustain || null; // true means hard requirement
+        state.sustainSalience = state.sustainSalience || 0; // how often we discussed sustainability
+
+        // --- carryover for short answers ---
+        const digits = raw.match(/(\d{1,4})/);
+        if(state.lastQuestion==='metro' && digits){
+          const mm = parseInt(digits[1],10);
+          if(mm>=1 && mm<=30){ state.metroMax = mm; logger.push('metro_set', {metroMax:mm, via:'carryover'}); }
+        }
+        if(state.lastQuestion==='budget' && digits){
+          const bb = parseInt(digits[1],10);
+          if(bb>=300 && bb<=5000){ state.budgetMax = bb; logger.push('budget_set', {budgetMax:bb, via:'carryover'}); }
+        }
+
+        // --- parse explicit inputs ---
+        if(intent.budget){ state.budgetMax = intent.budget; logger.push('budget_set', {budgetMax: state.budgetMax}); }
+        const pr = inferPriority(intent, raw);
+        if(pr){ state.priority = pr; logger.push('priority_set', {priority: pr, via:'message'}); }
+
+        // metro patterns
+        const metroZh = raw.match(/(地铁|到地铁|离地铁).{0,6}(<=|≤|不超过|最多)?\s*(\d{1,2})\s*分钟/);
+        const metroEn = raw.match(/(metro|subway).{0,10}(<=|≤|under|within|no more than)?\s*(\d{1,2})\s*(min|minutes)/i);
+        if(metroZh){ state.metroMax = parseInt(metroZh[3],10); logger.push('metro_set', {metroMax: state.metroMax, via:'pattern'}); }
+        if(metroEn){ state.metroMax = parseInt(metroEn[3],10); logger.push('metro_set', {metroMax: state.metroMax, via:'pattern'}); }
+
+        // quiet preference
+        if(lang2==='zh'){
+          if(raw.includes('安静') || raw.includes('隔音') || raw.includes('噪音')) state.wantQuiet = true;
+        }else{
+          const low = raw.toLowerCase();
+          if(low.includes('quiet') || low.includes('noise') || low.includes('soundproof')) state.wantQuiet = true;
+        }
+
+        // sustainability preference (soft vs hard)
+        const low2 = raw.toLowerCase();
+        const mentionsS = (lang2==='zh')
+          ? (raw.includes('环保') || raw.includes('可持续') || raw.includes('绿色') || raw.includes('低碳'))
+          : (low2.includes('sustain') || low2.includes('eco') || low2.includes('green'));
+        if(mentionsS){
+          state.sustainSalience += 1;
+          logger.push('sustain_mention', {count: state.sustainSalience});
+          if(lang2==='zh'){
+            if(raw.includes('必须') || raw.includes('只要') || raw.includes('一定要')) state.wantsSustain = true;
+          }else{
+            if(low2.includes('must') || low2.includes('only') || low2.includes('required')) state.wantsSustain = true;
+          }
+        }
+
+        // track hotel mentions
+        if(intent.ids && intent.ids.length){ state.lastMentionedIds = intent.ids.slice(0,6); }
+
+        // Template B/A/C capture for c1: accept A/B/C or free-text mapping
+        if(condition==='c1' && !state.c1_choice){
+          const up = raw.toUpperCase();
+          const guess = (up==='A'||up==='B'||up==='C') ? up : null;
+          if(guess){
+            state.c1_choice = guess;
+            logger.push('c1_choice', {choice: guess});
+            let reflect = '';
+            if(lang2==='zh'){
+              reflect = (guess==='A')
+                ? '明白：你更偏向性价比与便利，环保是加分项。'
+                : (guess==='B')
+                  ? '明白：你更看重舒适，同时希望避开明显不环保的选项。'
+                  : '明白：环保对你很重要，你愿意做一些小取舍。';
+              say(reflect + ' 你可以用一句话描述偏好（比如“600以内、离地铁≤5分钟、要安静”），也可以先告诉我你最在意什么（价格/位置/舒适/环保）。');
+            }else{
+              reflect = (guess==='A')
+                ? 'Got it — value and convenience first; sustainability is a bonus.'
+                : (guess==='B')
+                  ? 'Got it — comfort matters, and you’d like to avoid clearly unsustainable options.'
+                  : 'Got it — sustainability matters, and you’re open to small trade-offs.';
+              say(reflect + ' You can tell me your preferences in one sentence (e.g., “under 600, within 5 min to metro, quiet”), or just your #1 priority (price/location/comfort/sustainability).');
+            }
+            state.lastQuestion = null;
+            applyOrdering(); renderHotels(); updateShortlist([]);
+            return;
+          }
+        }
+
+        // helper: quiet detection per hotel
+        function isQuietHotel(h){
+          const zh = (h.highlights_zh||[]).join(' ');
+          const en = (h.highlights_en||[]).join(' ').toLowerCase();
+          return zh.includes('安静') || zh.includes('隔音') || en.includes('quiet') || en.includes('soundproof');
+        }
+
+        // constraints -> filter
+        function hardOk(h){
+          if(state.budgetMax && h.price > state.budgetMax) return false;
+          if(state.metroMax && h.metro_min > state.metroMax) return false;
+          if(state.wantQuiet && !isQuietHotel(h)) return false;
+          if(state.wantsSustain===true && !h.sustainable) return false;
+          return true;
+        }
+
+        function candidates(){ return hotels.filter(hardOk); }
+        function bestN(arr, n){ return arr.slice().sort((x,y)=>scoreHotel(y)-scoreHotel(x)).slice(0,n); }
+        function brief(h){ return `${h.id}. ${hotelTitle(h, lang2)}`; }
+        function briefList(arr){
+          return arr.map(h=>brief(h)).join(lang2==='zh'?'、':', ');
+        }
+
+        function constraintsText(){
+          const pieces=[];
+          if(state.budgetMax) pieces.push(lang2==='zh'?`预算≤¥${state.budgetMax}`:`budget ≤ ¥${state.budgetMax}`);
+          if(state.metroMax) pieces.push(lang2==='zh'?`地铁≤${state.metroMax}分钟`:`metro ≤ ${state.metroMax} min`);
+          if(state.wantQuiet) pieces.push(lang2==='zh'?'偏安静':'quiet');
+          if(state.priority){
+            const map={price:(lang2==='zh'?'价格优先':'price-first'),
+                       location:(lang2==='zh'?'位置优先':'location-first'),
+                       comfort:(lang2==='zh'?'舒适优先':'comfort-first'),
+                       sustainability:(lang2==='zh'?'环保优先':'sustainability-first')};
+            pieces.push(map[state.priority]||state.priority);
+          }
+          return pieces.length?pieces.join('｜'):(lang2==='zh'?'（还没设置偏好）':'(no preferences yet)');
+        }
+
+        // --- explicit actions: compare/details/recommend/help ---
+        const wantsHelp = (lang2==='zh') ? (raw.includes('怎么')||raw.includes('帮助')||raw.includes('不会')||raw.includes('你能做什么'))
+                                        : (low2.includes('help')||low2.includes('what can you do'));
+        if(wantsHelp){
+          say(lang2==='zh'
+            ? '我可以做几件事：①按你的偏好缩小范围 ②对比两家（用2–3句话总结差异）③解释取消/位置/舒适等权衡点。你可以直接说一句话偏好，或告诉我你正在纠结哪两家。'
+            : 'I can: (1) narrow options based on your preferences, (2) compare two hotels in 2–3 sentences, (3) clarify trade-offs (cancellation/location/comfort). Tell me your preference in one sentence, or which two you’re deciding between.');
+          return;
+        }
+
+        if(intent.compare){
+          const ids = intent.ids.length ? intent.ids : (state.lastMentionedIds||[]);
+          say(compareText(ids));
+          state.lastQuestion = 'compare';
+          return;
+        }
+
+        if(intent.detail && intent.ids.length===1){
+          const h = hotels.find(x=>x.id===intent.ids[0]);
+          if(h){
+            // steer: ask whether to compare or continue narrowing
+            say(lang2==='zh'
+              ? `当然可以。${brief(h)}：我先一句话概括——${fmtPrice(h.price)}，离地铁${h.metro_min}分钟，评分${h.rating.toFixed(1)}。你想把它和哪一家对比？或者告诉我再加一个条件（比如“要安静/要可持续”）我继续帮你筛。`
+              : `Sure. ${brief(h)} — quick summary: ${fmtPrice(h.price)}, ${h.metro_min} min to metro, rating ${h.rating.toFixed(1)}. Which other hotel should we compare it with? Or add one more constraint (quiet / sustainability) and I’ll narrow further.`);
+            updateShortlist([h]);
+            state.lastQuestion = null;
+            return;
+          }
+        }
+
+        // --- main: narrowing with natural back-and-forth ---
+        let cand = candidates();
+
+        // pick shortlist size: 2 if small else 3
+        let short = [];
+        if(cand.length===0){
+          // near misses
+          const near = bestN(hotels, 3);
+          updateShortlist(near);
+          say(lang2==='zh'
+            ? `我已经按这些条件筛选：${constraintsText()}。目前没有完全同时满足的酒店。\n我先给你最接近的：${briefList(near)}。\n你更愿意放松哪一项？（预算 / 地铁距离 / 安静 / 环保）`
+            : `I applied: ${constraintsText()}. There’s no perfect match.\nClosest options: ${briefList(near)}.\nWhich would you relax (budget / metro / quiet / sustainability)?`);
+          state.lastQuestion = 'relax';
+          return;
+        }else{
+          short = bestN(cand, Math.min(cand.length<=2?2:3, cand.length));
+          updateShortlist(short);
+        }
+
+        // conversational acknowledgement
+        let ack = '';
+        if(lang2==='zh'){
+          if(intent.budget) ack = `好的，我先按“预算≤¥${state.budgetMax}”来筛。`;
+          else if(metroZh||metroEn||state.lastQuestion==='metro') ack = `明白，我会优先看离地铁更近的。`;
+          else if(state.wantQuiet && (raw.includes('安静')||raw.includes('隔音'))) ack = `了解，你更在意安静/隔音。`;
+          else if(state.priority) ack = `好的，我们先按“${constraintsText()}”推进。`;
+        }else{
+          if(intent.budget) ack = `Okay — I’ll start with budget ≤ ¥${state.budgetMax}.`;
+          else if(metroZh||metroEn||state.lastQuestion==='metro') ack = `Got it — I’ll prioritize metro proximity.`;
+          else if(state.wantQuiet && (low2.includes('quiet')||low2.includes('noise'))) ack = `Got it — quiet rooms matter.`;
+          else if(state.priority) ack = `Okay — we’ll proceed with ${constraintsText()}.`;
+        }
+
+        // For c1: gently surface sustainability as a dimension (cognitive engagement) without forcing
+        if(condition==='c1' && state.sustainSalience<2){
+          // only nudge occasionally
+          if(lang2==='zh'){
+            // if user chose B or C, bring it up; if A, frame as bonus
+            const line = (state.c1_choice==='A')
+              ? '顺带一提：有些酒店会把“可持续/环保”信息写得更清楚（例如是否有第三方认证）。如果你愿意把它当作“加分项”，我可以在推荐里标出来。'
+              : '顺带确认一下：你更希望“环保”是一个底线要求，还是只是“尽量更好”的加分项？（你怎么选都可以）';
+            ack = ack ? (ack + ' ' + line) : line;
+          }else{
+            const line = (state.c1_choice==='A')
+              ? 'One more thing: some hotels provide clearer sustainability information (e.g., third‑party certification). If you want it as a “bonus”, I can flag those in the shortlist.'
+              : 'Quick check: should sustainability be a hard requirement, or just a “nice-to-have” bonus? Either is totally fine.';
+            ack = ack ? (ack + ' ' + line) : line;
+          }
+          state.sustainSalience += 1;
+        }
+
+        // Provide reasons briefly (not full attributes)
+        function reasonLine(h){
+          const bits=[];
+          if(state.budgetMax && h.price<=state.budgetMax) bits.push(lang2==='zh'?'符合预算':'within budget');
+          if(state.metroMax && h.metro_min<=state.metroMax) bits.push(lang2==='zh'?'近地铁':'close to metro');
+          if(state.wantQuiet && isQuietHotel(h)) bits.push(lang2==='zh'?'更安静':'quieter');
+          if(state.priority==='comfort'){
+            // comfort proxies: rating + highlights
+            bits.push(lang2==='zh'?'偏舒适':'comfort-leaning');
+          }
+          if(condition==='c1' && h.sustainable){
+            bits.push(lang2==='zh'?'有环保信息':'has sustainability info');
+          }
+          return bits.length?bits.slice(0,2).join(lang2==='zh'?' / ':' / '):(lang2==='zh'?'较匹配':'good fit');
+        }
+
+        const recLines = short.map(h=>`- ${brief(h)}（${reasonLine(h)}）`).join('\n');
+
+        // Next question: open-ended, with examples framed as examples, and always allow corrections
+        let nextQ = '';
+        // If user hasn’t provided enough constraints, ask one gentle question
+        if(!state.priority){
+          nextQ = lang2==='zh'
+            ? '接下来你最想先定哪一个：价格 / 位置（离地铁） / 舒适（安静） / 环保？（也可以直接说“我都想要但预算有限”）'
+            : 'What should be your first priority: price / location (metro) / comfort (quiet) / sustainability? (Or tell me the trade-off you’re facing.)';
+          state.lastQuestion = 'priority';
+        }else if(!state.budgetMax && state.priority!=='sustainability'){
+          nextQ = lang2==='zh'
+            ? '你大概的预算上限是多少？（例如 600/800/1000；说个范围也可以）'
+            : 'What’s your rough budget ceiling? (e.g., 600/800/1000 — a range is fine too.)';
+          state.lastQuestion = 'budget';
+        }else if(!state.metroMax && state.priority==='location'){
+          nextQ = lang2==='zh'
+            ? '你希望离地铁大概几分钟以内？（直接回数字即可，比如 5 / 8 / 10）'
+            : 'How close to the metro do you want to be? (Reply with a number like 5 / 8 / 10.)';
+          state.lastQuestion = 'metro';
+        }else{
+          state.lastQuestion = null;
+          nextQ = lang2==='zh'
+            ? '你想让我先用 2–3 句话对比其中两家吗？（比如“对比A和G”）或者你也可以点左侧“加入对比/查看详情”。'
+            : 'Want me to compare two of these in 2–3 sentences (e.g., “compare A and G”)? You can also use “Add to compare / View” in the shortlist.';
+        }
+
+        // If user is unsure / recommends: add empowerment disclaimer and a soft “end” path
+        const unsure = intent.unsure || intent.recommend || (lang2==='zh' && (raw.includes('随便')||raw.includes('你选')||raw.includes('推荐一下'))) || (!lang2==='zh' && (low2.includes('recommend')||low2.includes('you choose')));
+        if(unsure){
+          say((ack?ack+'\n\n':'') +
+              (lang2==='zh'
+                ? `我先把最相关的几家整理出来（不替你做决定）：\n${recLines}\n\n你可以：①让我对比两家 ②再加一个条件缩小范围 ③直接从右侧/推荐清单里选。`
+                : `Here are the most relevant options (I won’t decide for you):\n${recLines}\n\nYou can: (1) ask me to compare two, (2) add one more constraint to narrow, or (3) pick directly from the list/shortlist.`) +
+              '\n\n' + nextQ);
+          return;
+        }
+
+        // regular response
+        say((ack?ack+'\n\n':'') +
+            (lang2==='zh'
+              ? `基于你目前的输入，我先给你一个“初步推荐清单”：
+
+${recLines}
+
+如果你觉得不对，随时说“改一下偏好/预算/地铁距离”，我会重新帮你筛。`
+              : `Based on what you told me, here’s an initial shortlist:
+
+${recLines}
+
+If anything feels off, just say “change preference / budget / metro distance” and I’ll re‑narrow.`) +
+            '\n\n' + nextQ);
+
+        applyOrdering(); renderHotels();
+      }
+// NOTE: keep send handlers below (do not remove)
+      
+      send.onclick = ()=>{ respond(inp.value); inp.value=''; inp.focus(); };
+      inp.addEventListener('keydown', (e)=>{ if(e.key==='Enter'){ send.click(); }});
+    }
+  }
+
+  function renderHotels(){
+    const lang = logger.lang;
+    const list = document.getElementById('hotelList');
+    list.innerHTML = '';
+    const data = (condition==='c3') ? filtered : hotels;
+
+    data.forEach(h=>{
+      const el = document.createElement('div');
+      el.className = 'hotel';
+      const ttl = hotelTitle(h, lang);
+      const dist = district(h, lang);
+      const hi = highlights(h, lang);
+      const sust = h.sustainable ? sustLabel(h, lang) : '';
+      const sustBadge = h.sustainable ? `<span class="badge green">🌿 ${sust}</span>` : '';
+      const selected = (selectedHotelId===h.id);
+
+      el.innerHTML = `
+        <div>
+          <h3>${h.id}. ${ttl}</h3>
+          <div class="kpis">
+            <div class="kpi">★ ${h.rating.toFixed(1)} (${h.reviews})</div>
+            <div class="kpi">🚇 ${h.metro_min} min</div>
+            <div class="kpi">📍 ${dist}</div>
+          </div>
+          <div class="badges">
+            <span class="badge gray">${hi[0]}</span>
+            <span class="badge gray">${hi[1]}</span>
+            <span class="badge gray">${hi[2]}</span>
+            ${sustBadge}
+          </div>
+          <div class="tiny" style="margin-top:8px">${cancelText(h, lang)}</div>
+        </div>
+        <div style="display:flex; flex-direction:column; align-items:flex-end; gap:8px">
+          <div class="price">${fmtPrice(h.price)}</div>
+          <div class="row" style="justify-content:flex-end">
+            <button class="btn secondary" data-act="view" data-id="${h.id}">${t(lang,'view')}</button>
+            <button class="btn" data-act="select" data-id="${h.id}">${selected ? t(lang,'selected') : t(lang,'select')}</button>
+          </div>
+          <label class="tiny"><input type="checkbox" data-act="cmp" data-id="${h.id}"/> ${t(lang,'compare')}</label>
+        </div>
+      `;
+      list.appendChild(el);
+    });
+
+    list.querySelectorAll('button[data-act="view"]').forEach(btn=>{
+      btn.onclick = ()=>{
+        const id = btn.getAttribute('data-id');
+        const h = hotels.find(x=>x.id===id);
+        logger.push('view_details', {hotelId:id});
+        const sustSection = `
+          <div class="hr"></div>
+          <div style="font-weight:800; margin-bottom:6px">${t(logger.lang,'sustainability')}</div>
+          <div class="small">${(condition==='c3') ? t(logger.lang,'sustainabilityText') : sustBlurb(h, logger.lang)}</div>
+        `;
+        openModal(
+          `${h.id}. ${hotelTitle(h, logger.lang)}`,
+          `★ ${h.rating.toFixed(1)} · ${fmtPrice(h.price)} · 🚇 ${h.metro_min} min`,
+          `<div class="small"><b>${logger.lang==='zh'?'亮点':'Highlights'}</b>: ${highlights(h, logger.lang).join(' · ')}</div>
+           <div class="small" style="margin-top:8px"><b>${logger.lang==='zh'?'取消政策':'Cancellation'}</b>: ${cancelText(h, logger.lang)}</div>
+           ${sustSection}`
+        );
+      };
+    });
+
+    list.querySelectorAll('button[data-act="select"]').forEach(btn=>{
+      btn.onclick = ()=>{
+        const id = btn.getAttribute('data-id');
+        selectedHotelId = id;
+        logger.push('select_hotel', {hotelId:id});
+        document.getElementById('btnContinue').disabled = false;
+        renderHotels();
+      };
+    });
+
+    list.querySelectorAll('input[data-act="cmp"]').forEach(cb=>{
+      cb.onchange = ()=>{
+        const id = cb.getAttribute('data-id');
+        if(cb.checked) compareIds.add(id); else compareIds.delete(id);
+        logger.push('compare_toggle', {hotelId:id, checked:cb.checked, size: compareIds.size});
+        document.getElementById('btnCompare').disabled = (compareIds.size<2);
+      };
+    });
+  }
+
+  function compareModal(){
+    const lang = logger.lang;
+    const ids = Array.from(compareIds).slice(0,4);
+    const hs = ids.map(id=>hotels.find(h=>h.id===id)).filter(Boolean);
+    const rows = hs.map(h=>`
+      <tr>
+        <td><b>${h.id}. ${hotelTitle(h, lang)}</b><div class="tiny">★ ${h.rating.toFixed(1)} · 🚇 ${h.metro_min} min</div></td>
+        <td>${fmtPrice(h.price)}</td>
+        <td>${h.sustainable ? '🌿' : '—'}</td>
+        <td class="tiny">${(condition==='c3') ? t(lang,'sustainabilityText') : sustBlurb(h, lang)}</td>
+      </tr>`).join('');
+    logger.push('open_compare', {ids});
+    openModal(
+      lang==='zh'?'对比':'Compare',
+      ids.join(', '),
+      `<table style="width:100%; border-collapse:collapse">
+        <thead><tr>
+          <th style="text-align:left; padding:8px; border-bottom:1px solid var(--border)">${lang==='zh'?'酒店':'Hotel'}</th>
+          <th style="text-align:left; padding:8px; border-bottom:1px solid var(--border)">${lang==='zh'?'价格':'Price'}</th>
+          <th style="text-align:left; padding:8px; border-bottom:1px solid var(--border)">${lang==='zh'?'可持续':'Sust.'}</th>
+          <th style="text-align:left; padding:8px; border-bottom:1px solid var(--border)">${lang==='zh'?'说明':'Note'}</th>
+        </tr></thead>
+        <tbody>${rows}</tbody>
+      </table>`
+    );
+  }
+
+  document.getElementById('btnCompare').onclick = compareModal;
+  document.getElementById('btnContinue').onclick = ()=>{
+    if(!selectedHotelId) return;
+    logger.finish({selectedHotelId});
+  };
+
+  function initLangSelector(){
+    const sel = document.getElementById('langSel');
+    sel.innerHTML = `
+      <option value="en">${t('en','en')}</option>
+      <option value="zh">${t('zh','zh')}</option>`;
+    sel.value = logger.lang;
+    sel.onchange = ()=>{
+      const u = new URL(window.location.href);
+      u.searchParams.set('lang', sel.value);
+      window.location.href = u.toString();
+    };
+  }
+
+  async function init(){
+    initLangSelector();
+    hotels = await loadHotels();
+    filtered = hotels.slice();
+    logger.push('page_load', {});
+    renderStatic();
+    renderLeftPanel();
+    renderHotels();
+    if(condition==='c3'){
+      // trigger initial filter log
+      logger.push('filter_change', {mustS:false, maxP:900, minR:0, maxM:999, count: filtered.length});
+    }
+  }
+
+  init();
+})();
+</script>
+</body>
+</html>

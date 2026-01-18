@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width,initial-scale=1"/>
+  <title>AI / OTA Experiment — Entry</title>
+  <style>
+    :root{color-scheme:dark}
+    body{margin:0; font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, Arial; background:#061022; color:#eaf0ff}
+    .wrap{max-width:900px; margin:0 auto; padding:28px 18px 40px}
+    h1{font-size:22px; margin:0 0 10px}
+    p{margin:0 0 18px; color:#b8c6e6; line-height:1.5}
+    .card{border:1px solid rgba(255,255,255,.12); border-radius:18px; padding:16px 16px; background:rgba(255,255,255,.04); margin:12px 0}
+    .row{display:flex; gap:10px; flex-wrap:wrap; align-items:center}
+    label{font-size:13px; color:#cfe0ff}
+    input{padding:10px 12px; border-radius:12px; border:1px solid rgba(255,255,255,.14); background:rgba(0,0,0,.25); color:#eaf0ff; outline:none}
+    select{padding:10px 12px; border-radius:12px; border:1px solid rgba(255,255,255,.14); background:rgba(0,0,0,.25); color:#eaf0ff}
+    button{padding:10px 12px; border-radius:12px; border:0; cursor:pointer; font-weight:700}
+    .primary{background:linear-gradient(135deg,#7C5CFF,#3C7CFF); color:#071021}
+    .ghost{background:transparent; border:1px solid rgba(255,255,255,.16); color:#eaf0ff}
+    .small{font-size:12px; color:#9fb2da; margin-top:10px}
+    .grid{display:grid; grid-template-columns:1fr; gap:12px}
+    @media(min-width:820px){.grid{grid-template-columns:1fr 1fr 1fr}}
+    .pill{display:inline-block; padding:3px 10px; border-radius:999px; background:rgba(255,255,255,.08); font-size:12px; color:#cfe0ff; margin-left:8px}
+    a{color:inherit; text-decoration:none}
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <h1>AI / OTA Experiment — Entry</h1>
+    <p>Select a condition page. This index exists so GitHub Pages root URL works even without an original <code>index.html</code>.</p>
+
+    <div class="card">
+      <div class="row">
+        <div style="flex:1; min-width:220px">
+          <label>Participant ID (pid)</label><br/>
+          <input id="pid" placeholder="e.g., PID001" />
+        </div>
+        <div>
+          <label>Language (lang)</label><br/>
+          <select id="lang">
+            <option value="en">English</option>
+            <option value="zh">中文</option>
+          </select>
+        </div>
+        <div style="flex:1; min-width:260px">
+          <label>Return URL (optional)</label><br/>
+          <input id="ret" placeholder="e.g., https://your-survey-link" />
+        </div>
+      </div>
+      <div class="small">Tip: You can leave Return URL empty to test locally (it will download logs instead of redirecting).</div>
+    </div>
+
+    <div class="grid">
+      <div class="card">
+        <div><b>Condition 1</b><span class="pill">Sustainability-focused chatbot</span></div>
+        <p class="small">Autonomy-supportive dialogue; gently surfaces sustainability as a decision dimension (no restriction).</p>
+        <div class="row" style="margin-top:10px">
+          <button class="primary" onclick="go('c1.html')">Open C1</button>
+          <button class="ghost" onclick="copy('c1.html')">Copy link</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div><b>Condition 2</b><span class="pill">Generic chatbot</span></div>
+        <p class="small">Standard travel assistance (price/location/comfort); does not proactively foreground sustainability.</p>
+        <div class="row" style="margin-top:10px">
+          <button class="primary" onclick="go('c2.html')">Open C2</button>
+          <button class="ghost" onclick="copy('c2.html')">Copy link</button>
+        </div>
+      </div>
+
+      <div class="card">
+        <div><b>Condition 3</b><span class="pill">Mock OTA</span></div>
+        <p class="small">Traditional filter-based interface with a sustainability indicator and balanced checkbox filters.</p>
+        <div class="row" style="margin-top:10px">
+          <button class="primary" onclick="go('c3.html')">Open C3</button>
+          <button class="ghost" onclick="copy('c3.html')">Copy link</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div><b>Quick link format</b></div>
+      <div class="small" id="fmt"></div>
+    </div>
+  </div>
+
+<script>
+function qp(page){
+  const pid = document.getElementById('pid').value.trim();
+  const lang = document.getElementById('lang').value;
+  const ret = document.getElementById('ret').value.trim();
+  const params = new URLSearchParams();
+  if(pid) params.set('pid', pid);
+  if(lang) params.set('lang', lang);
+  if(ret) params.set('return_url', ret);
+  const q = params.toString();
+  return page + (q ? ('?' + q) : '');
+}
+function go(page){ location.href = qp(page); }
+async function copy(page){
+  const url = new URL(qp(page), location.href).toString();
+  try{
+    await navigator.clipboard.writeText(url);
+    alert('Copied:\n' + url);
+  }catch(e){
+    prompt('Copy this link:', url);
+  }
+}
+function updateFmt(){
+  const base = location.origin + location.pathname.replace(/index\.html$/,'');
+  document.getElementById('fmt').textContent =
+    base + 'c1.html?pid=PID001&lang=zh&return_url=https://your-survey-link';
+}
+updateFmt();
+</script>
+</body>
+</html>
